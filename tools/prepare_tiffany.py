@@ -218,6 +218,9 @@ def prepare(root, sources, fork_repo, header, xcode=None, profile="d1"):
     if profile == "emmc-ro":
         from tiffany_emmc import install
         install(xnu)
+    elif profile == "sd-ro":
+        from tiffany_sd import install
+        install(xnu)
     if header is None:
         print("Source replay only. No build script generated.")
         return
@@ -244,7 +247,7 @@ if __name__ == "__main__":
     parser.add_argument("sources", type=Path)
     parser.add_argument("--fork", default="https://github.com/tkw6688/ios-casuarina.git")
     parser.add_argument("--xcode", choices=("16.0", "16.4"))
-    parser.add_argument("--profile", choices=("d1", "emmc-ro"), default="d1")
+    parser.add_argument("--profile", choices=("d1", "emmc-ro", "sd-ro"), default="d1")
     parser.add_argument("--header", type=Path, help="TargetConditionals.h from the selected Xcode")
     args = parser.parse_args()
     prepare(args.root.resolve(), args.sources.resolve(), args.fork, args.header, args.xcode, args.profile)
