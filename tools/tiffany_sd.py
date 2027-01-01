@@ -42,7 +42,7 @@ static inline vm_offset_t sd_addr(uint32_t pa)
 """ + code
 
 
-def transport():
+def transport(root=False):
     driver = pinned("sdcc2.c", "7ead222e1e11f609f73165af95848913be4b00ff1667beb71ea81c3a3d6c8707")
     anchor = "    sd_report(d->monitor, SD_COMMAND"
     guard = """    if (data) {
@@ -54,6 +54,9 @@ def transport():
         return SDCC2_ERR_ARG;
     }
 """
+    if root:
+        guard = replace_once(guard, "arg != 2050 && arg != 6293502 && arg != 29362174",
+                             "(arg < 2048u || arg >= 29362176u)")
     # The ARM32 P1e observer drew the command on the panel before every
     # submission. In XNU there is no observer. Leave explicit idle clocks
     # between non-data commands and flush the interrupt acknowledgement.
@@ -83,7 +86,7 @@ def transport():
     return driver
 
 
-def install(xnu):
+def install(xnu, root=False):
     driver = source(xnu, "bsd/dev/vince_emmc.c")
     source(xnu, "bsd/dev/vince_emmc_hw.c")
     diag = source(xnu, "osfmk/arm64/vince_diag.c")
@@ -92,12 +95,25 @@ def install(xnu):
     prefix = driver[start:driver.index('#include "vince_emmc_hw.h"')] + '#include "sdcc2.h"\n'
     prefix += driver[driver.index("extern vm_offset_t ml_io_map"):driver.index("#define VE_CORE_PA")]
     body = prefix + board() + (RO / "tiffany_volume.inc").read_text("utf8")
-    body += (RO / "tiffany_sd.inc").read_text("utf8")
+    outputs = {}
+    if root:
+        name = "iokit/bsddev/IOKitBSDInit.cpp"
+        require(digest(xnu / name) == "7438e7f260c2f3d860ee1f5d42eeb06b4f063fba56f1f603a24da5b8168841cc",
+                "Unexpected IOFindBSDRoot source")
+        init = (xnu / name).read_text("utf8")
+        init = replace_once(init, '"emmcroot0"', '"sdroot0"')
+        init = replace_once(init, "VINCE eMMC root", "TIFFANY SD root")
+        outputs[name] = replace_once(init, "VINCE: root on a GPT partition of the internal eMMC",
+                                     "TIFFANY: read-only SDCC2 HFSX root")
+        body += (RO / "tiffany_request.inc").read_text("utf8")
+        body += (RO / "tiffany_root.inc").read_text("utf8")
+    else:
+        body += (RO / "tiffany_sd.inc").read_text("utf8")
     anchor = "vd_irq_line(unsigned int sec)\n{"
     diag = replace_once(diag, anchor, anchor + "\n\textern void tiffany_sd_heartbeat(void);\n"
                         "\ttiffany_sd_heartbeat();")
-    outputs = {"bsd/dev/vince_emmc.c": body, "bsd/dev/vince_emmc_hw.c": transport(),
-               "bsd/dev/sdcc2.h": hdr, "osfmk/arm64/vince_diag.c": diag}
+    outputs.update({"bsd/dev/vince_emmc.c": body, "bsd/dev/vince_emmc_hw.c": transport(root),
+                    "bsd/dev/sdcc2.h": hdr, "osfmk/arm64/vince_diag.c": diag})
     for name, text in outputs.items():
         path = xnu / name
         path.write_bytes(text.encode())
