@@ -26,7 +26,7 @@ tiffany_sd_heartbeat(void)
             !PE_parse_boot_argn("vincelog", &log, sizeof(log)) || log) {
             return;
         }
-        printf("TIFFANY SD start SDCC2 PIO\n");
+        printf("TIFFANY SD start SDCC2 PIO v2\n");
         sd_core_va = ml_io_map(SDCC2_CORE_PA, 4096);
         sd_clock_va = ml_io_map(SDCC2_GCC_BCR, 4096);
         sd_pad_va = ml_io_map(SDCC2_PAD_PA, 4096);
@@ -48,5 +48,13 @@ tiffany_sd_heartbeat(void)
     printf("TIFFANY SD pad=%x/%x/%x cmd=%u int=%x\n", card.pad_orig, card.pad_on,
         card.pad_back, (unsigned)card.err_cmd, card.err_int);
     printf("TIFFANY SD MBR=%x HX=%x/%x\n", volume.crc, volume.primary, volume.alternate);
+    if (rc) {
+        printf("TIFFANY SD v2 ps=%x ocr=%x v2=%u trace=%u\n",
+            card.err_ps, card.info.ocr, (unsigned)card.info.sd_v2, card.ntrace);
+        unsigned i = card.ntrace > 4 ? card.ntrace - 4 : 0;
+        for (; i < card.ntrace; i++)
+            printf("SD cmd%u rc=%d st=%x resp=%x\n", (unsigned)card.trace_cmd[i],
+                (int)card.trace_res[i], card.trace_int[i], card.trace_resp[i]);
+    }
 }
 #endif /* VINCE */

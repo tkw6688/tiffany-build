@@ -54,7 +54,33 @@ def transport():
         return SDCC2_ERR_ARG;
     }
 """
-    return replace_once(driver, anchor, guard + anchor)
+    # The ARM32 P1e observer drew the command on the panel before every
+    # submission. In XNU there is no observer. Leave explicit idle clocks
+    # between non-data commands and flush the interrupt acknowledgement.
+    driver = replace_once(driver, anchor, guard + anchor)
+    driver = replace_once(driver, "    WR32(d, SD_ARG, arg);", """    (void)RD32(d, SD_INT_STATUS);
+    if (!data)
+        delay_us(d, 250);
+    WR32(d, SD_ARG, arg);""")
+    driver = replace_once(driver, "    int ready = 0;", """    int ready = 0;
+    unsigned retries = 0;""")
+    pair = driver[driver.index("        if (send_cmd(d, 55,"):driver.index("        if (ocr &")]
+    driver = replace_once(driver, pair, """        rc = send_cmd(d, 55, 0, RSP_R1, 0, 0, &r);
+        if (!rc)
+            rc = send_cmd(d, 41, acmd41_arg, RSP_R3, 0, 0, &ocr);
+        if (rc) {
+            if ((rc != SDCC2_ERR_CMD_TIMEOUT && rc != SDCC2_ERR_INHIBIT) || retries >= 2)
+                return fail(d, SDCC2_ERR_ACMD41);
+            retries++;
+            delay_us(d, 10000);
+            d->has_error = false;
+            d->err_cmd = 0;
+            d->err_int = d->err_ps = d->err_resp = 0;
+            continue;
+        }
+        d->info.ocr = ocr;
+""")
+    return driver
 
 
 def install(xnu):
