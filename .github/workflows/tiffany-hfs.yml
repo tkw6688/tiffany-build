@@ -1,0 +1,33 @@
+name: Tiffany XNU RAM root
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hfs:
+    runs-on: macos-15-intel
+    timeout-minutes: 5
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build a synthetic HFS+ root and check it without mounting
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(xcodebuild -version)" = $'Xcode 16.4\nBuild version 16F6'
+          git init -q fork
+          git -C fork fetch --quiet --depth=1 --no-tags https://github.com/tkw6688/ios-casuarina.git 9c3f0722bf7439393b9ccd738c43e82bb04c4ae1
+          python3 -B tools/build_tiffany_init.py result --fork fork
+          python3 -B tools/build_tiffany_hfs.py result/init result/root.hfs
+          shasum -a 256 result/root.hfs | grep '^94c0dac215908331e50ce29144bd6e6875e944dbb723ae2f6a14ea507f4338eb '
+          hdiutil attach -readonly -nomount -imagekey diskimage-class=CRawDiskImage -plist result/root.hfs > result/attached.plist
+          dev=$(plutil -extract system-entities.0.dev-entry raw result/attached.plist)
+          [[ "$dev" =~ ^/dev/disk[0-9]+$ ]]
+          trap 'hdiutil detach "$dev"' EXIT
+          sudo /sbin/fsck_hfs -fn "/dev/r${dev#/dev/}"
