@@ -196,7 +196,7 @@ def adapt_iig_164(xnu):
     print("Xcode 16.4 compatibility tree", git(xnu, "write-tree").decode().strip())
 
 
-def prepare(root, sources, fork_repo, header):
+def prepare(root, sources, fork_repo, header, xcode=None):
     root.mkdir(parents=True, exist_ok=False)
     pins = json.loads(LOCK.read_bytes())
     verify(sources)
@@ -215,8 +215,17 @@ def prepare(root, sources, fork_repo, header):
     if header is None:
         print("Source replay only. No build script generated.")
         return
-    require(digest(header) == SDK_HEADER, "SDK header mismatch")
-    adapt_iig_164(xnu)
+    require(xcode in ("16.0", "16.4"), "Select the toolchain for this SDK")
+    sdk_digest = digest(header)
+    print("TargetConditionals.h SHA256", xcode, sdk_digest, flush=True)
+    if xcode == "16.4":
+        require(sdk_digest == SDK_HEADER, "Xcode 16.4 SDK header mismatch")
+        adapt_iig_164(xnu)
+    else:
+        # The first 16.0 run records this digest after checking 16A242d and SDK 15.0.
+        sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True)
+        require(header.samefile(Path(sdk.strip()) / "usr/include/TargetConditionals.h"),
+                "Header outside selected SDK")
     for sub in ("bsd/pthread/sweet_libpthread", "bsd/sweet_hfs"):
         shutil.copyfile(header, xnu / sub / "TargetConditionals.h")
         git(xnu, "add", "-f", sub + "/TargetConditionals.h")
@@ -229,6 +238,7 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("sources", type=Path)
     parser.add_argument("--fork", default="https://github.com/tkw6688/ios-casuarina.git")
-    parser.add_argument("--header", type=Path, help="TargetConditionals.h from Xcode 16.4")
+    parser.add_argument("--xcode", choices=("16.0", "16.4"))
+    parser.add_argument("--header", type=Path, help="TargetConditionals.h from the selected Xcode")
     args = parser.parse_args()
-    prepare(args.root.resolve(), args.sources.resolve(), args.fork, args.header)
+    prepare(args.root.resolve(), args.sources.resolve(), args.fork, args.header, args.xcode)
