@@ -1,0 +1,105 @@
+name: Tiffany XNU
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      KDKROOT: /Library/Developer/KDKs/KDK_13.5_22G74.kdk
+      MACOS_VERSION: "13.5"
+      KERNEL_CONFIG: DEVELOPMENT
+      ARCH_CONFIG: ARM64
+      MACHINE_CONFIG: SWEET
+      TOPAZ_4K: "1"
+      VINCE: "1"
+      TIFFANY: "1"
+      LC_ALL: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Select Xcode and prepare clean sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(xcodebuild -version)" = $'Xcode 16.4\nBuild version 16F6'
+          test "$(xcrun --sdk macosx --show-sdk-version)" = 15.5
+          mkdir result
+          {
+            sw_vers
+            echo "Runner $ImageVersion"
+            xcodebuild -version
+            xcrun clang --version
+            xcrun --sdk macosx --show-sdk-version
+            xcrun --sdk macosx --show-sdk-build-version
+            for tool in clang ld iig; do shasum -a 256 "$(xcrun --find "$tool")"; done
+          } | tee result/host.txt
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          python3 -B tools/phase1_sources.py --fetch inputs
+          python3 -B tools/prepare_tiffany.py build inputs --header "$sdk/usr/include/TargetConditionals.h" | tee result/prepare.txt
+          cp build/patches.jsonl result/
+      - name: Provision signed Apple Kernel Debug Kit 13.5 (22G74)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dmg="$RUNNER_TEMP/KDK.dmg"
+          mount="$RUNNER_TEMP/kdk-volume"
+          curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 420 \
+            -H 'Accept: application/octet-stream' -H "Authorization: Bearer $GH_TOKEN" \
+            -o "$dmg" https://api.github.com/repos/dortania/KdkSupportPkg/releases/assets/135995669
+          unset GH_TOKEN
+          test "$(stat -f %z "$dmg")" = 658949979
+          shasum -a 256 "$dmg" | tee result/kdk.txt
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          pkg="$mount/KernelDebugKit.pkg"
+          pkgutil --check-signature "$pkg" | tee -a result/kdk.txt
+          grep -q 'Apple Root CA' result/kdk.txt
+          sudo installer -pkg "$pkg" -target /
+          test -d "$KDKROOT/System/Library/KernelSupport"
+          for lib in "$KDKROOT"/System/Library/KernelSupport/lib*.a; do
+            shasum -a 256 "$lib"
+            xcrun lipo -info "$lib"
+          done >> result/kdk.txt
+      - name: Compile DEVELOPMENT ARM64 SWEET for Xiaomi 5X
+        shell: bash
+        working-directory: build/dxb
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/build.log"
+          bash build-tiffany.sh 2>&1 | tee "$log" | awk '
+            /error:|^make.*\*\*\*|^.*⇒ |XNU Build Done/ {print substr($0,1,400); fflush()}
+            NR % 5000 == 0 {print NR " lines compiled"; fflush()}'
+          kernel=build/xnu.obj/kernel.development.sweet
+          test -s "$kernel"
+          test "$(xcrun lipo -archs "$kernel")" = arm64
+          LC_ALL=C grep -m1 -- '-DTOPAZ_4K=1.*-DVINCE=1.*-DTIFFANY=1' "$log" > ../../result/board-command.txt
+          cp "$kernel" ../../result/
+          cd ../../result
+          shasum -a 256 * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Summarize build failures
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/build.log"
+          if [[ -f "$log" ]]; then
+            LC_ALL=C grep -m30 -E 'error:|not found|undefined symbols|Undefined symbols|failed|fatal:' "$log" | cut -c1-500 || true
+            tail -n 45 "$log" | cut -c1-500
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tiffany-kernel
+          path: result/
+          if-no-files-found: error
+          retention-days: 1

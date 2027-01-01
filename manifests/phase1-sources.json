@@ -1,0 +1,100 @@
+{
+  "dxb": {
+    "commit": "663906528d1cd5ea8fde7de6f16de73db9511549",
+    "tree": "56148dcd79839b406086613b8fdd872fc804d56a",
+    "files": 43,
+    "content_sha256": "2e8d7741df403b8efbcf6c69cc374f95384c355c5cc123fdb41952493a2c420e",
+    "sha256": {
+      "build.sh": "a3e01bea6aa34cd983aa809a005913ec0844c54ff4cf7eeeec5cd0f82618f01f",
+      "patches/TrustCache.patch": "9c2af07995dca114dba9a5f83b4243874d7e8d7650f31b0497c44799fc43e567",
+      "patches/iobuffermemd_monterey.patch": "9bfb79766ccb69e71f6de3806a58d309f7882864b6e39252155bb764533b0d71",
+      "patches/kas_info.patch": "40016ded6e62f7dde823fc400bb8fbebf0c240dce0df5b140ee2327f06a6bc43",
+      "patches/machine_routines.patch": "385befd2b9dc145a0a999dcb3709ed0f9546fb3ca34b0b2d683b3cd4933b36d8",
+      "patches/skywalk_sonoma.patch": "203e06a2f498844965bc98df675d91a1bc13b1a2f8d88a60c6f18943a04fad71",
+      "patches/skywalk_ventura.patch": "cd93aa2c0807797cd93fe97c96536cd62ef917052d602f198764bda3a485c9c6",
+      "patches/syntax_checker_sonoma.patch": "000f82225ea5e4f7abd231594fb7756c4fcfe001b74477c31c670dad65cbc5b2",
+      "patches/syntax_checker_ventura.patch": "bb97217f093cb0622c5f0718c14ff5c6053135e285fc9d70e64adc135f5bc6e1"
+    }
+  },
+  "release": {
+    "tag": "macos-135",
+    "commit": "1103a82bbc0ce0def4c198db70251c29c27b2040",
+    "tree": "743e702bc6cd4ff65c463daab00f5e16f9282d76",
+    "files": 2,
+    "content_sha256": "0ad54bef62b423988eac0ad98f87711c356425c02936876e02b71d26b4cf0b9c",
+    "tag_object": "2927cb8de5beeb6d091fcb14e9e72f16af3a987a",
+    "sha256": {
+      "release.json": "bce02865b191e957d2208c64a028de4311eed67e11b277178acfb91a6b71f2ee"
+    }
+  },
+  "xnu": {
+    "tag": "xnu-8796.141.3",
+    "commit": "1b191cb58250d0705d8a51287127505aa4bc0789",
+    "tree": "5c0fc728332a322c2fb8fde61dfc6152a34c9ad6",
+    "files": 4996,
+    "content_sha256": "31e328baed421bd67f0606bdd89cb259b9e5e4d7254b4bebe7d12d59bf9518f1",
+    "tag_object": "f625db25f47631424dc62ac1c3414b6e530f7e8a"
+  },
+  "bootstrap_cmds": {
+    "tag": "bootstrap_cmds-129",
+    "commit": "fc3180f320239c85da79fc30a281a8830f1301f1",
+    "tree": "14bc6641e2d1767c218dcc071cf29fd3dff132ee",
+    "files": 32,
+    "content_sha256": "0a13a6c923a1b33558f5f07b12bb93d06bb8b8b6f00c91f7a9a0bd44de30f9a1",
+    "tag_object": "1e00635151a01f637d5d439306b74d609e8a13e3"
+  },
+  "dtrace": {
+    "tag": "dtrace-397",
+    "commit": "3df488e9184b2ecbeeccebe0cc05f504714722b2",
+    "tree": "b3b1bdc53b3a74c11c446a5982c279c198aa1e4c",
+    "files": 1981,
+    "content_sha256": "a567e0ca18b93dd83e00df60afd6d40bc82f7a0d844d0045f7505611418bb7ee",
+    "tag_object": "9d4299e32193f5874ed10053285d9c271539b57d"
+  },
+  "AvailabilityVersions": {
+    "tag": "AvailabilityVersions-121",
+    "commit": "f3b52ca75ee842a8ac593bd7b03f9f4768c15755",
+    "tree": "dd6288345384a50803aa186d265e5f3e0ec40d73",
+    "files": 5,
+    "content_sha256": "374cc2ac3987875e03ecca5fca6f44601f1e72854008ad0ac077560a7976b23a",
+    "tag_object": "42cc33b1eb43d933d999db4e9bc7b01808f44332"
+  },
+  "Libsystem": {
+    "tag": "Libsystem-1319.100.3",
+    "commit": "d62d97fb29402b70e3348af7f67771e60c5da477",
+    "tree": "2513971d21328b14b2eed443fb6fad280856da19",
+    "files": 23,
+    "content_sha256": "a26092eef0d9f66fa960dba8d85c430136aeb5ee44803db198986660ab4dc0ec",
+    "tag_object": "f2beed223e11c8a5de69fc6d47b4913c0cf14556"
+  },
+  "libplatform": {
+    "tag": "libplatform-292.120.1.0.1",
+    "commit": "c7b97b198e8329813fd9ca7fe122a82c2cffc109",
+    "tree": "dcb0d8b8ab9a6389d15562e14b44caafc56770ef",
+    "files": 120,
+    "content_sha256": "ca56f256a0f7ac9f6faf91ae5b331da6c8072c7297ab51abf26a21c204e24843",
+    "tag_object": "3e7c4c89902540af4bc5fdedeb746a30335271c7"
+  },
+  "libdispatch": {
+    "tag": "libdispatch-1415.140.2",
+    "commit": "cdb61e93e803d0093635f356753a9a30c09836db",
+    "tree": "7c1b1f01f4ef38eb30bd596c39a613b311da1977",
+    "files": 212,
+    "content_sha256": "c2ac28a6c108af87a9083c6390cefd3db8881f746b35fba22db812e83828ee42",
+    "tag_object": "9b53a7ed12e11d0b17d415c4d5c4f30b37c4de4f"
+  },
+  "libpthread": {
+    "tag": "libpthread-514.100.2",
+    "commit": "a6c70ca0e544347a0377babf748f831577ec24f9",
+    "tree": "2c6e562ba916bb888250c21f1333dd6f7983f6c6",
+    "files": 206,
+    "content_sha256": "d238f3d8983db068debc95bab84e62739a3632f0aa3ead902e501f8f8b5fbe59"
+  },
+  "hfs": {
+    "tag": "hfs-627.100.6",
+    "commit": "31d5ec238dfab485e78a9a30b8b92d13e8914f03",
+    "tree": "52df595b48f607b79411a766b2f0d8b13acca8b9",
+    "files": 373,
+    "content_sha256": "bb05e3d7c4cc69b36dc8248c81e7fa1f28eccbff07358b41e1f6752d4b11d708"
+  }
+}
