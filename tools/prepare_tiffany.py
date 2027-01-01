@@ -134,6 +134,19 @@ def builder(dxb):
     print("Builder SHA256", digest(file))
 
 
+def configure_availability(xnu):
+    # Some public SDKs do not carry Apple's internal availability.pl. Use the
+    # copy shipped in the matching open-source distribution, without editing Xcode.
+    script = xnu / "bsd/sys/make_symbol_aliasing.sh"
+    text = script.read_bytes()
+    old = b'AVAILABILITY_PL="${SDKROOT}/${DRIVERKITROOT}/usr/local/libexec/availability.pl"'
+    require(text.count(old) == 1, "Changed availability generator")
+    replacement = b'AVAILABILITY_PL="$(dirname "$0")/../../../AvailabilityVersions/availability.pl"'
+    script.write_bytes(text.replace(old, replacement))
+    git(xnu, "add", "bsd/sys/make_symbol_aliasing.sh")
+    print("Symbol alias generator SHA256", digest(script))
+
+
 def prepare(root, sources, fork_repo, header):
     root.mkdir(parents=True, exist_ok=False)
     pins = json.loads(LOCK.read_bytes())
@@ -153,6 +166,7 @@ def prepare(root, sources, fork_repo, header):
         print("Source replay only. No build script generated.")
         return
     require(digest(header) == SDK_HEADER, "SDK header mismatch")
+    configure_availability(xnu)
     for sub in ("bsd/pthread/sweet_libpthread", "bsd/sweet_hfs"):
         shutil.copyfile(header, xnu / sub / "TargetConditionals.h")
         git(xnu, "add", "-f", sub + "/TargetConditionals.h")

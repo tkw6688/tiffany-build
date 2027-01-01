@@ -46,6 +46,10 @@ jobs:
           python3 -B tools/phase1_sources.py --fetch inputs
           python3 -B tools/prepare_tiffany.py build inputs --header "$sdk/usr/include/TargetConditionals.h" | tee result/prepare.txt
           cp build/patches.jsonl result/
+          test -x build/dxb/AvailabilityVersions/availability.pl
+          build/dxb/xnu/bsd/sys/make_symbol_aliasing.sh "$sdk" "$RUNNER_TEMP/_symbol_aliasing.h"
+          grep -q '__DARWIN_ALIAS_STARTING_MAC_' "$RUNNER_TEMP/_symbol_aliasing.h"
+          grep -q '__DARWIN_ALIAS_STARTING_IPHONE_' "$RUNNER_TEMP/_symbol_aliasing.h"
       - name: Provision signed Apple Kernel Debug Kit 13.5 (22G74)
         shell: bash
         env:
@@ -60,6 +64,7 @@ jobs:
           unset GH_TOKEN
           test "$(stat -f %z "$dmg")" = 658949979
           shasum -a 256 "$dmg" | tee result/kdk.txt
+          grep -q '^29866842eef039812888daea4176ce493be153b0d6d1b88f90753d69ea51b7d4 ' result/kdk.txt
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
           trap 'hdiutil detach "$mount"' EXIT
           pkg="$mount/KernelDebugKit.pkg"
@@ -94,7 +99,8 @@ jobs:
         run: |
           log="$RUNNER_TEMP/build.log"
           if [[ -f "$log" ]]; then
-            LC_ALL=C grep -m30 -E 'error:|not found|undefined symbols|Undefined symbols|failed|fatal:' "$log" | cut -c1-500 || true
+            LC_ALL=C grep -m30 -E 'error:|not found|undefined symbols|Undefined symbols|failed|fatal:|Unable to|No such file' "$log" | cut -c1-500 || true
+            LC_ALL=C grep -B 14 -m 2 -E '\*\*\* ' "$log" | cut -c1-500 || true
             tail -n 45 "$log" | cut -c1-500
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
