@@ -8,6 +8,11 @@ name: Tiffany XNU
         description: Xcode version
         options: ["16.0", "16.4"]
         default: "16.0"
+      profile:
+        type: choice
+        description: Kernel profile
+        options: ["d1", "emmc-ro"]
+        default: "d1"
 
 permissions:
   contents: read
@@ -18,6 +23,7 @@ jobs:
     timeout-minutes: 40
     env:
       XCODE_VERSION: ${{ inputs.xcode || '16.0' }}
+      PROFILE: ${{ inputs.profile || 'd1' }}
       DEVELOPER_DIR: ${{ inputs.xcode == '16.4' && '/Applications/Xcode_16.4.app/Contents/Developer' || '/Applications/Xcode_16.app/Contents/Developer' }}
       KDKROOT: /Library/Developer/KDKs/KDK_13.5_22G74.kdk
       MACOS_VERSION: "13.5"
@@ -57,7 +63,7 @@ jobs:
           } | tee result/host.txt
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           python3 -B tools/phase1_sources.py --fetch inputs
-          python3 -B tools/prepare_tiffany.py build inputs --xcode "$XCODE_VERSION" --header "$sdk/usr/include/TargetConditionals.h" | tee result/prepare.txt
+          python3 -B tools/prepare_tiffany.py build inputs --profile "$PROFILE" --xcode "$XCODE_VERSION" --header "$sdk/usr/include/TargetConditionals.h" | tee result/prepare.txt
           cp build/patches.jsonl result/
           test -x build/dxb/AvailabilityVersions/availability.pl
           FAKEROOT_DIR="$RUNNER_TEMP/availability"

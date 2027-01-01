@@ -14,7 +14,10 @@ from phase1_sources import git, LOCK, PIN, PROJECTS, verify
 
 D1 = "9c3f0722bf7439393b9ccd738c43e82bb04c4ae1"
 SOURCE_TREE = "a7c7e2b9bee74d59cbf0cbe9a2c20329210721c6"  # including DXB edits, before SDK headers
-SDK_HEADER = "848b421facded3124edb3d1a86f7270001dcee2df6a1c10edbf868ef90f75937"
+SDK_HEADERS = {
+    "16.0": "87e7e168d3f1662368286876effa217f326fc65e7f90d2713d31fd431bcbc2ec",
+    "16.4": "848b421facded3124edb3d1a86f7270001dcee2df6a1c10edbf868ef90f75937",
+}
 # These five inputs were rejected in the D1 source sequence. An unexpected
 # success is a change in the build too. Never skip other failures.
 REJECT = {
@@ -196,7 +199,7 @@ def adapt_iig_164(xnu):
     print("Xcode 16.4 compatibility tree", git(xnu, "write-tree").decode().strip())
 
 
-def prepare(root, sources, fork_repo, header, xcode=None):
+def prepare(root, sources, fork_repo, header, xcode=None, profile="d1"):
     root.mkdir(parents=True, exist_ok=False)
     pins = json.loads(LOCK.read_bytes())
     verify(sources)
@@ -212,17 +215,19 @@ def prepare(root, sources, fork_repo, header, xcode=None):
     dxb_prelude(xnu)
     stage(xnu, fork / "xnu")
     apply_series(xnu, fork / "xnu", root / "patches.jsonl")
+    if profile == "emmc-ro":
+        from tiffany_emmc import install
+        install(xnu)
     if header is None:
         print("Source replay only. No build script generated.")
         return
     require(xcode in ("16.0", "16.4"), "Select the toolchain for this SDK")
     sdk_digest = digest(header)
     print("TargetConditionals.h SHA256", xcode, sdk_digest, flush=True)
+    require(sdk_digest == SDK_HEADERS[xcode], f"Xcode {xcode} SDK header mismatch")
     if xcode == "16.4":
-        require(sdk_digest == SDK_HEADER, "Xcode 16.4 SDK header mismatch")
         adapt_iig_164(xnu)
     else:
-        # The first 16.0 run records this digest after checking 16A242d and SDK 15.0.
         sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True)
         require(header.samefile(Path(sdk.strip()) / "usr/include/TargetConditionals.h"),
                 "Header outside selected SDK")
@@ -239,6 +244,7 @@ if __name__ == "__main__":
     parser.add_argument("sources", type=Path)
     parser.add_argument("--fork", default="https://github.com/tkw6688/ios-casuarina.git")
     parser.add_argument("--xcode", choices=("16.0", "16.4"))
+    parser.add_argument("--profile", choices=("d1", "emmc-ro"), default="d1")
     parser.add_argument("--header", type=Path, help="TargetConditionals.h from the selected Xcode")
     args = parser.parse_args()
-    prepare(args.root.resolve(), args.sources.resolve(), args.fork, args.header, args.xcode)
+    prepare(args.root.resolve(), args.sources.resolve(), args.fork, args.header, args.xcode, args.profile)
