@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,7 +13,7 @@ import tarfile
 from phase1_sources import git, LOCK, PIN, PROJECTS, verify
 
 D1 = "9c3f0722bf7439393b9ccd738c43e82bb04c4ae1"
-SOURCE_TREE = "d485b670c81bce2335a93c82e8519013b45b2240"  # before SDK headers
+SOURCE_TREE = "a7c7e2b9bee74d59cbf0cbe9a2c20329210721c6"  # including DXB edits, before SDK headers
 SDK_HEADER = "848b421facded3124edb3d1a86f7270001dcee2df6a1c10edbf868ef90f75937"
 # These five inputs were rejected in the D1 source sequence. An unexpected
 # success is a change in the build too. Never skip other failures.
@@ -134,17 +135,35 @@ def builder(dxb):
     print("Builder SHA256", digest(file))
 
 
-def configure_availability(xnu):
-    # Some public SDKs do not carry Apple's internal availability.pl. Use the
-    # copy shipped in the matching open-source distribution, without editing Xcode.
-    script = xnu / "bsd/sys/make_symbol_aliasing.sh"
-    text = script.read_bytes()
-    old = b'AVAILABILITY_PL="${SDKROOT}/${DRIVERKITROOT}/usr/local/libexec/availability.pl"'
-    require(text.count(old) == 1, "Changed availability generator")
-    replacement = b'AVAILABILITY_PL="$(dirname "$0")/../../../AvailabilityVersions/availability.pl"'
-    script.write_bytes(text.replace(old, replacement))
-    git(xnu, "add", "bsd/sys/make_symbol_aliasing.sh")
-    print("Symbol alias generator SHA256", digest(script))
+def dxb_prelude(xnu):
+    # The pinned patches() function rewrites four files before the stage
+    # scripts. Execute its six literal sed expressions without invoking a shell.
+    script = xnu.parent / "build.sh"
+    require(digest(script) == "a3e01bea6aa34cd983aa809a005913ec0844c54ff4cf7eeeec5cd0f82618f01f",
+            "Unexpected DXB build script")
+    block = script.read_text(encoding="utf-8").split("\npatches() {\n", 1)[1].split(
+        "    # Don't apply patches", 1)[0]
+    changes = re.findall(r"""^    sed -i '' '([^']+)' "\$\{WORK_DIR\}/xnu/([^"]+)"$""",
+                         block, re.M)
+    require(len(changes) == 6, "Missing DXB preprocessing rules")
+    sed = shutil.which("sed")
+    if not sed and sys.platform == "win32":
+        sed = Path(shutil.which("git")).resolve().parents[1] / "usr/bin/sed.exe"
+    require(sed, "sed is required for DXB source preparation")
+    for expression, relative in changes:
+        path = xnu / relative
+        before = path.read_bytes()
+        # Git for Windows' MSYS argument conversion can strip embedded quotes.
+        if sys.platform == "win32":
+            args, data = [sed, "-f", "-", path.as_posix()], (expression + "\n").encode()
+        else:
+            args, data = [sed, "-e", expression], before
+        after = subprocess.run(args, input=data, stdout=subprocess.PIPE, check=True).stdout
+        require(before != after, f"DXB substitution missed {relative}")
+        path.write_bytes(after)
+        git(xnu, "add", "--", relative)
+        print("DXB", relative, digest(path))
+    print("DXB prelude tree", git(xnu, "write-tree").decode().strip(), flush=True)
 
 
 def prepare(root, sources, fork_repo, header):
@@ -160,13 +179,13 @@ def prepare(root, sources, fork_repo, header):
     for name in PROJECTS:
         checkout(dxb / name, sources / (name + ".git"), PIN, pins[name]["commit"], pins[name]["tag"])
     xnu = dxb / "xnu"
+    dxb_prelude(xnu)
     stage(xnu, fork / "xnu")
     apply_series(xnu, fork / "xnu", root / "patches.jsonl")
     if header is None:
         print("Source replay only. No build script generated.")
         return
     require(digest(header) == SDK_HEADER, "SDK header mismatch")
-    configure_availability(xnu)
     for sub in ("bsd/pthread/sweet_libpthread", "bsd/sweet_hfs"):
         shutil.copyfile(header, xnu / sub / "TargetConditionals.h")
         git(xnu, "add", "-f", sub + "/TargetConditionals.h")

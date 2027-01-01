@@ -47,7 +47,12 @@ jobs:
           python3 -B tools/prepare_tiffany.py build inputs --header "$sdk/usr/include/TargetConditionals.h" | tee result/prepare.txt
           cp build/patches.jsonl result/
           test -x build/dxb/AvailabilityVersions/availability.pl
+          FAKEROOT_DIR="$RUNNER_TEMP/availability"
+          export FAKEROOT_DIR
+          mkdir -p "$FAKEROOT_DIR/usr/local/libexec"
+          cp build/dxb/AvailabilityVersions/availability.pl "$FAKEROOT_DIR/usr/local/libexec/"
           build/dxb/xnu/bsd/sys/make_symbol_aliasing.sh "$sdk" "$RUNNER_TEMP/_symbol_aliasing.h"
+          unset FAKEROOT_DIR
           grep -q '__DARWIN_ALIAS_STARTING_MAC_' "$RUNNER_TEMP/_symbol_aliasing.h"
           grep -q '__DARWIN_ALIAS_STARTING_IPHONE_' "$RUNNER_TEMP/_symbol_aliasing.h"
       - name: Provision signed Apple Kernel Debug Kit 13.5 (22G74)
