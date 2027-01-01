@@ -127,6 +127,8 @@ def builder(dxb):
          'ARCHS="arm64" VALID_ARCHS="arm64" OTHER_CFLAGS="-mkernel -nostdinc -Wno-packed -mcpu=cortex-a53"'),
         ("    install_deps\n", '    test -d "$KDKROOT/System/Library/KernelSupport"\n'),
         ("    get_xnu\n    patches\n", ""),
+        ('make install -j8 VERBOSE=YES "${CTF_TOOL_OVERRIDES[@]}" SDKROOT=macosx',
+         'make install -k -j8 VERBOSE=YES "${CTF_TOOL_OVERRIDES[@]}" SDKROOT=macosx'),
     ]:
         require(text.count(old) == 1, f"DXB drift: {old}")
         text = text.replace(old, new)
@@ -166,6 +168,34 @@ def dxb_prelude(xnu):
     print("DXB prelude tree", git(xnu, "write-tree").decode().strip(), flush=True)
 
 
+def adapt_iig_164(xnu):
+    # Xcode 16.4 iig expects the kernel-only message pointer in IORPC.
+    # Match the field layout of Apple's xnu-11417.121.6. Keep 8796's parsing
+    # and validation. Both entry paths already have a validated message.
+    paths = ("iokit/DriverKit/IORPC.h", "iokit/IOKit/IORPC.h",
+             "iokit/Kernel/IOUserServer.cpp")
+    for path in paths:
+        file = xnu / path
+        data = file.read_bytes()
+        require(b"kernelContent" not in data, f"IORPC already updated: {path}")
+        if path.endswith(".h"):
+            old = b"\tuint32_t           replySize;\n};\ntypedef struct IORPC IORPC;"
+            new = (b"\tuint32_t           replySize;\n#ifdef KERNEL\n"
+                   b"\tIORPCMessage *kernelContent;\n#endif\n};\ntypedef struct IORPC IORPC;")
+            require(data.count(old) == 1, f"Unexpected IORPC layout: {path}")
+            data = data.replace(old, new)
+        else:
+            init = b".replySize = replyAlloc };"
+            trap = b"\trpc.sendSize  = mach->msgh.msgh_size;\n"
+            require(data.count(init) == data.count(trap) == 1, "Changed IORPC constructors")
+            data = data.replace(init, b".replySize = replyAlloc, .kernelContent = message };")
+            data = data.replace(trap, trap + b"\trpc.kernelContent = message;\n")
+        file.write_bytes(data)
+        print("Xcode 16.4 iig", path, digest(file))
+    git(xnu, "add", "--", *paths)
+    print("Xcode 16.4 compatibility tree", git(xnu, "write-tree").decode().strip())
+
+
 def prepare(root, sources, fork_repo, header):
     root.mkdir(parents=True, exist_ok=False)
     pins = json.loads(LOCK.read_bytes())
@@ -186,6 +216,7 @@ def prepare(root, sources, fork_repo, header):
         print("Source replay only. No build script generated.")
         return
     require(digest(header) == SDK_HEADER, "SDK header mismatch")
+    adapt_iig_164(xnu)
     for sub in ("bsd/pthread/sweet_libpthread", "bsd/sweet_hfs"):
         shutil.copyfile(header, xnu / sub / "TargetConditionals.h")
         git(xnu, "add", "-f", sub + "/TargetConditionals.h")
