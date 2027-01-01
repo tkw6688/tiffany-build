@@ -1,0 +1,57 @@
+name: Tiffany macOS host check
+
+"on":
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  host:
+    runs-on: macos-15-intel
+    timeout-minutes: 5
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      KDKROOT: /Library/Developer/KDKs/KDK_13.5_22G74.kdk
+    steps:
+      - name: Check Xcode and compile a standalone ARM64 object
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          echo "Runner image ${ImageVersion:-unknown}"
+          df -h "$RUNNER_TEMP"
+          ls -d /Applications/Xcode*.app
+          [[ "$(uname -m)" == x86_64 && -d "$DEVELOPER_DIR" ]] || {
+            echo "::error::Expected Intel runner and $DEVELOPER_DIR"
+            exit 1
+          }
+          version=$(xcodebuild -version)
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          echo "$version"
+          echo "macOS SDK $sdk"
+          xcrun --sdk macosx --show-sdk-build-version
+          [[ "$version" == $'Xcode 16.4\nBuild version 16F6' && "$sdk" == 15.5 ]] || {
+            echo "::error::Xcode or SDK changed. Review before updating the pin."
+            exit 1
+          }
+          for tool in clang clang++ ld iig; do
+            path=$(xcrun --find "$tool")
+            test -x "$path"
+            shasum -a 256 "$path"
+          done
+          xcrun clang --version
+          sdkroot=$(xcrun --sdk macosx --show-sdk-path)
+          shasum -a 256 "$sdkroot/usr/include/TargetConditionals.h"
+          object="$RUNNER_TEMP/tiffany-probe.o"
+          printf 'unsigned probe(unsigned x) { return x + 1; }\n' |
+            xcrun --sdk macosx clang -arch arm64 -mcpu=cortex-a53 -ffreestanding -x c -c -o "$object" -
+          arch=$(xcrun lipo -archs "$object")
+          echo "Probe architecture $arch"
+          test "$arch" = arm64
+          shasum -a 256 "$object"
+          if [[ -d "$KDKROOT/System/Library/KernelSupport" ]]; then
+            echo "Found $KDKROOT. Support libraries still need verification."
+          else
+            echo "::warning::KDK 13.5 (22G74) missing. XNU build requires separate setup."
+          fi
