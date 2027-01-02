@@ -24,11 +24,11 @@ def replace_once(text, old, new):
     return text.replace(old, new)
 
 
-def transport(xnu, root=False):
+def transport(xnu, root=False, guarded=False):
+    require(not guarded or root, "Guarded writes require the p50 root")
     text = source(xnu, "bsd/dev/vince_emmc_hw.c")
     header = source(xnu, "bsd/dev/vince_emmc_hw.h")
-    # No bus-width switch. Truncate two unsupported public interfaces to
-    # errors so even an accidental direct call cannot reach the controller.
+    # No bus-width switch, DMA, multiblock transfer or partition selection.
     begin = text.index("\tr = emmc_switch(e, 183, 2);")
     end = text.index("\tresp = emmc_status(e, 2);", begin)
     text = text[:begin] + text[end:]
@@ -37,9 +37,17 @@ def transport(xnu, root=False):
         begin = text.index("\n{", text.index("int " + fn + "("))
         end = text.index("\n}", begin)
         unused = " ".join(f"(void){arg};" for arg in args.split())
-        text = text[:begin] + "\n{\n\t" + unused + "\n\treturn ERR_INVAL;" + text[end:]
+        body = unused + "\n\treturn ERR_INVAL;"
+        if fn == "emmc_write" and guarded:
+            body = (PROBE / "tiffany_write.inc").read_text("utf8").strip()
+        text = text[:begin] + "\n{\n\t" + body + text[end:]
+    read = "((idx == 8 && arg == 0) || idx == 17)"
+    if root:
+        read = read.replace("idx == 17", "(idx == 17 && tif_allowed_sector(arg))")
+    write = "(idx == 24 && tif_armed(e) && !e->tif_cache && tif_volume_sector(arg))" if guarded else "0"
     gate = """if (data) {
-        if (mode != (TM_READ | TM_BLKCNT) || !((idx == 8 && arg == 0) || idx == 17))
+        if (e->use_dma || rtype != R_R1 ||
+            !((mode == (TM_READ | TM_BLKCNT) && READ_OK) || (mode == TM_BLKCNT && WRITE_OK)))
             return ERR_INVAL;
     } else if (mode || !((idx == 0 && arg == 0) ||
                (idx == 1 && arg == 0x40ff8080u) || (idx == 2 && arg == 0) ||
@@ -49,10 +57,27 @@ def transport(xnu, root=False):
     }
     """
     anchor = "uint32_t inh = PS_CMD_INHIBIT"
-    text = replace_once(text, anchor, gate + anchor)
+    text = replace_once(text, anchor, gate.replace("READ_OK", read).replace("WRITE_OK", write) + anchor)
     text = replace_once(text, "if (count == 0 || count > EMMC_MAX_BLOCKS)",
-                        "if (write || count != 1 || e->use_dma || (idx != 8 && idx != 17))")
-    text = replace_once(text, """if (write)
+                        f"if (count != 1 || e->use_dma || !(write ? {write} : {read}))")
+    if guarded:
+        header = "#define TIFFANY_P50_GUARDED 1\n" + replace_once(
+            header, "struct emmc {", "struct emmc {\n\tuint32_t tif_write_state, tif_cache;")
+        header += """
+/* 0 at reset, 1 only after validating media and boot policy, 2 after I/O failure. */
+static inline int tif_armed(const struct emmc *e)
+{
+    return __atomic_load_n(&e->tif_write_state, __ATOMIC_ACQUIRE) == 1;
+}
+"""
+        text = replace_once(text, "e->attach_path = -1;\n\te->err_int",
+                            "e->attach_path = -1;\n\te->tif_write_state = 0;\n\te->tif_cache = 1;\n\te->err_int")
+        text = replace_once(text, "r = send_cmd(e, idx, arg, R_R1, mode, 1, &resp);",
+                            """r = send_cmd(e, idx, arg, R_R1, mode, 1, &resp);
+    if (!r && (resp & TIF_R1_FAILURE))
+        r = ERR_IO;""")
+    else:
+        text = replace_once(text, """if (write)
 					WR32(e, SD_BUF, buf[b * (EMMC_BLK / 4) + w]);
 				else
 					buf""", "buf")
@@ -68,17 +93,16 @@ def transport(xnu, root=False):
     for window in (2000, 30000):
         call = f"pwr_handshake(e, {window})"
         text = replace_once(text, call + ";", "if (" + call + ") { FAIL(e, ERR_TIMEOUT); }")
-    require("WR32(e, SD_BUF" not in text and "emmc_switch(e," not in text, "Unsafe PIO overlay")
+    require(text.count("WR32(e, SD_BUF") == int(guarded) and "emmc_switch(e," not in text, "Unsafe PIO overlay")
     result = {"vince_emmc_hw.c": text, "vince_emmc_hw.h": header}
     if root:
-        text = replace_once(text, "|| idx == 17))", "|| (idx == 17 && tif_allowed_sector(arg))))")
         result["vince_emmc_hw.c"] = '#include "tiffany_p50.h"\n' + text
         result["tiffany_p50.h"] = (PROBE / "tiffany_p50.h").read_text("utf8")
     return result
 
 
-def install(xnu, root=False):
-    files = transport(xnu, root)
+def install(xnu, root=False, guarded=False):
+    files = transport(xnu, root, guarded)
     driver = source(xnu, "bsd/dev/vince_emmc.c")
     diag = source(xnu, "osfmk/arm64/vince_diag.c")
     # Retain only the pin-checked machine environment. No BSD disk methods,
@@ -99,6 +123,8 @@ def install(xnu, root=False):
         for name in ("tiffany_ro_request.h", "tiffany_ro_bsd.inc"):
             files[name] = (PROBE.parent / name).read_text("utf8")
         files["tiffany_p50.inc"] = (PROBE / "tiffany_p50.inc").read_text("utf8")
+        if guarded:
+            files["tiffany_guarded.h"] = (PROBE / "tiffany_guarded.h").read_text("utf8")
     files["vince_emmc.c"] = prefix + state + mmio + clock + (PROBE / entry).read_text("utf8")
     files["tiffany_metadata.h"] = (PROBE / "tiffany_metadata.h").read_text("utf8")
     files["vince_emmc_hw.c"] += "\n#define TIFFANY_RO_TRANSPORT 1\n"
@@ -112,9 +138,10 @@ def install(xnu, root=False):
     anchor = "vd_irq_line(unsigned int sec)\n{"
     diag = replace_once(diag, anchor, anchor + f"\n\textern void {heartbeat}(void);\n\t{heartbeat}();")
     outputs = {"osfmk/arm64/vince_diag.c": diag, **{"bsd/dev/" + k: v for k, v in files.items()}}
+    label = "Tiffany guarded" if guarded else "Tiffany RO"
     for name, text in outputs.items():
         path = xnu / name
         path.write_bytes(text.encode("utf8"))
-        print("Tiffany RO", name, digest(path))
+        print(label, name, digest(path))
     git(xnu, "add", "-f", "--", *outputs)
-    print("Tiffany RO tree", git(xnu, "write-tree").decode().strip(), flush=True)
+    print(label, "tree", git(xnu, "write-tree").decode().strip(), flush=True)

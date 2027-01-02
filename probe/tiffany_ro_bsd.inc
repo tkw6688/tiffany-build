@@ -1,10 +1,13 @@
-/* Shared read-only, volume-relative BSD block device. */
+/* Shared volume-relative block device. Only the guarded build contains writes. */
 static LCK_GRP_DECLARE(tif_grp, "tiffany_ro");
 static LCK_MTX_DECLARE(tif_lock, &tif_grp);
 static TifCard tif_card;
 static dev_t tif_dev;
 static uint32_t tif_unit = DEV_BSIZE;
 static uint32_t tif_ready, tif_ios, tif_reads, tif_refused, tif_errors;
+#ifdef TIFFANY_P50_GUARDED
+static uint32_t tif_writes;
+#endif
 
 void TIF_HEARTBEAT(void);
 
@@ -20,6 +23,11 @@ TIF_HEARTBEAT(void)
         __atomic_load_n(&tif_reads, __ATOMIC_RELAXED),
         __atomic_load_n(&tif_refused, __ATOMIC_RELAXED),
         __atomic_load_n(&tif_errors, __ATOMIC_RELAXED));
+#ifdef TIFFANY_P50_GUARDED
+    printf("TIFFANY P50 state=%u written=%u\n",
+        __atomic_load_n(&tif_card.tif_write_state, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&tif_writes, __ATOMIC_RELAXED));
+#endif
 }
 
 static int
@@ -34,6 +42,10 @@ tif_open(dev_t dev, int flags, __unused int type, __unused struct proc *p)
 {
     if (minor(dev) != 0 || !__atomic_load_n(&tif_ready, __ATOMIC_ACQUIRE))
         return ENXIO;
+#ifdef TIFFANY_P50_GUARDED
+    if (tif_armed(&tif_card))
+        return 0;
+#endif
     return (flags & FWRITE) ? tif_deny() : 0;
 }
 
@@ -55,21 +67,38 @@ tif_strategy(buf_t bp)
 
     if (!__atomic_load_n(&tif_ready, __ATOMIC_ACQUIRE)) {
         error = ENXIO;
-    } else if (!tif_valid_request(read, blk, unit, count)) {
+    } else if (!tif_valid_request(read, blk, unit, count)
+#ifdef TIFFANY_P50_GUARDED
+        && (read || !tif_valid_write(&tif_card, blk, unit, count))
+#endif
+        ) {
         error = read ? EINVAL : tif_deny();
     } else if (count) {
         if (buf_map(bp, &addr)) {
             error = EIO;
         } else {
             lck_mtx_lock(&tif_lock);
-            int rc = tif_read_bytes(&tif_card, blk * unit, (uint8_t *)addr, &left);
+            int rc;
+#ifdef TIFFANY_P50_GUARDED
+            if (!read) {
+                rc = tif_write_bytes(&tif_card, blk * unit, (uint8_t *)addr, &left);
+                __atomic_fetch_add(&tif_writes, (count - left) / TIF_BLOCK, __ATOMIC_RELAXED);
+            } else
+#endif
+            {
+                rc = tif_read_bytes(&tif_card, blk * unit, (uint8_t *)addr, &left);
+                __atomic_fetch_add(&tif_reads, (uint32_t)(((uint64_t)(count - left) + 511) / 512),
+                    __ATOMIC_RELAXED);
+            }
             __atomic_fetch_add(&tif_ios, 1, __ATOMIC_RELAXED);
-            __atomic_fetch_add(&tif_reads, (uint32_t)(((uint64_t)(count - left) + 511) / 512),
-                __ATOMIC_RELAXED);
             if (rc) {
+#ifdef TIFFANY_P50_GUARDED
+                if (tif_armed(&tif_card))
+                    __atomic_store_n(&tif_card.tif_write_state, 2, __ATOMIC_RELEASE);
+#endif
                 error = EIO;
                 if (__atomic_fetch_add(&tif_errors, 1, __ATOMIC_RELAXED) < 4) {
-                    printf("TIFFANY ROOT read rc=%d lba=%u int=%x\n", rc,
+                    printf("TIFFANY ROOT %s rc=%d lba=%u int=%x\n", read ? "read" : "write", rc,
                         TIF_FIRST + (uint32_t)((blk * unit + count - left) / 512), tif_card.err_int);
                 }
             }
@@ -98,11 +127,24 @@ tif_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int flag, __unu
         return 0;
     case DKIOCGETPHYSICALBLOCKSIZE: *u = TIF_BLOCK; return 0;
     case DKIOCGETBLOCKCOUNT: *v = TIF_BYTES / unit; return 0;
+    case DKIOCGETMAXBLOCKCOUNTREAD: *v = 65536u / unit; return 0;
+#ifdef TIFFANY_P50_GUARDED
+    case DKIOCISWRITABLE: *u = tif_armed(&tif_card); return 0;
+    case DKIOCGETMAXBLOCKCOUNTWRITE: *v = tif_armed(&tif_card) ? 65536u / unit : 0; return 0;
+    case DKIOCSYNCHRONIZE:
+    case DKIOCSYNCHRONIZECACHE: {
+        /* All writes are synchronous, verified by CMD13 with cache disabled. */
+        lck_mtx_lock(&tif_lock);
+        int rc = __atomic_load_n(&tif_card.tif_write_state, __ATOMIC_ACQUIRE) == 2 ? EIO : 0;
+        lck_mtx_unlock(&tif_lock);
+        return rc;
+    }
+#else
     case DKIOCISWRITABLE: *u = 0; return 0;
     case DKIOCSYNCHRONIZE:
     case DKIOCSYNCHRONIZECACHE: return 0;
-    case DKIOCGETMAXBLOCKCOUNTREAD: *v = 65536u / unit; return 0;
     case DKIOCGETMAXBLOCKCOUNTWRITE: *v = 0; return 0;
+#endif
     case DKIOCGETMAXSEGMENTCOUNTREAD:
     case DKIOCGETMAXSEGMENTCOUNTWRITE: *v = 1; return 0;
     default: return ENOTTY;

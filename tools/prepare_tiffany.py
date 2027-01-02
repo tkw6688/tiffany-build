@@ -215,9 +215,9 @@ def prepare(root, sources, fork_repo, header, xcode=None, profile="d1"):
     dxb_prelude(xnu)
     stage(xnu, fork / "xnu")
     apply_series(xnu, fork / "xnu", root / "patches.jsonl")
-    if profile in ("emmc-ro", "emmc-root"):
+    if profile in ("emmc-ro", "emmc-root", "emmc-guarded"):
         from tiffany_emmc import install
-        install(xnu, root=profile == "emmc-root")
+        install(xnu, root=profile != "emmc-ro", guarded=profile == "emmc-guarded")
     elif profile in ("sd-ro", "sd-root"):
         from tiffany_sd import install
         install(xnu, root=profile == "sd-root")
@@ -247,7 +247,7 @@ if __name__ == "__main__":
     parser.add_argument("sources", type=Path)
     parser.add_argument("--fork", default="https://github.com/tkw6688/ios-casuarina.git")
     parser.add_argument("--xcode", choices=("16.0", "16.4"))
-    parser.add_argument("--profile", choices=("d1", "emmc-ro", "sd-ro", "sd-root", "emmc-root"), default="d1")
+    parser.add_argument("--profile", choices=("d1", "emmc-ro", "sd-ro", "sd-root", "emmc-root", "emmc-guarded"), default="d1")
     parser.add_argument("--header", type=Path, help="TargetConditionals.h from the selected Xcode")
     args = parser.parse_args()
     prepare(args.root.resolve(), args.sources.resolve(), args.fork, args.header, args.xcode, args.profile)

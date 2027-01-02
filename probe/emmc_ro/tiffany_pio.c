@@ -1,4 +1,4 @@
-/* Compile only with the read-only transport overlay. */
+/* Metadata acquisition is read-only in all profiles. */
 #include "vince_emmc_hw.h"
 #include "tiffany_metadata.h"
 #ifndef TIFFANY_RO_TRANSPORT
@@ -20,6 +20,10 @@ static int read_one(void *context, uint32_t cmd, uint32_t arg, uint8_t data[512]
     }
     if (rc)
         return rc;
+#ifdef TIFFANY_P50_GUARDED
+    if (cmd == 8)
+        e->tif_cache = e->bounce[33];
+#endif
     for (unsigned i = 0; i < 512; ++i)
         data[i] = e->bounce[i];
     return 0;
