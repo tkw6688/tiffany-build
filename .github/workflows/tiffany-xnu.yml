@@ -11,7 +11,7 @@ name: Tiffany XNU
       profile:
         type: choice
         description: Kernel profile
-        options: ["d1", "emmc-ro", "sd-ro", "sd-root", "emmc-root", "emmc-guarded", "emmc-cow"]
+        options: ["d1", "emmc-ro", "sd-ro", "sd-root", "emmc-root", "emmc-guarded", "emmc-cow", "emmc-r1"]
         default: "d1"
 
 permissions:
