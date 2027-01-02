@@ -24,7 +24,7 @@ def replace_once(text, old, new):
     return text.replace(old, new)
 
 
-def transport(xnu):
+def transport(xnu, root=False):
     text = source(xnu, "bsd/dev/vince_emmc_hw.c")
     header = source(xnu, "bsd/dev/vince_emmc_hw.h")
     # No bus-width switch. Truncate two unsupported public interfaces to
@@ -69,11 +69,16 @@ def transport(xnu):
         call = f"pwr_handshake(e, {window})"
         text = replace_once(text, call + ";", "if (" + call + ") { FAIL(e, ERR_TIMEOUT); }")
     require("WR32(e, SD_BUF" not in text and "emmc_switch(e," not in text, "Unsafe PIO overlay")
-    return {"vince_emmc_hw.c": text, "vince_emmc_hw.h": header}
+    result = {"vince_emmc_hw.c": text, "vince_emmc_hw.h": header}
+    if root:
+        text = replace_once(text, "|| idx == 17))", "|| (idx == 17 && tif_allowed_sector(arg))))")
+        result["vince_emmc_hw.c"] = '#include "tiffany_p50.h"\n' + text
+        result["tiffany_p50.h"] = (PROBE / "tiffany_p50.h").read_text("utf8")
+    return result
 
 
-def install(xnu):
-    files = transport(xnu)
+def install(xnu, root=False):
+    files = transport(xnu, root)
     driver = source(xnu, "bsd/dev/vince_emmc.c")
     diag = source(xnu, "osfmk/arm64/vince_diag.c")
     # Retain only the pin-checked machine environment. No BSD disk methods,
@@ -84,14 +89,28 @@ def install(xnu):
     clock = driver[driver.index("static int\nve_set_hz"):driver.index("/* ---- bring-up")]
     for fn in ("clean", "inval"):
         clock = replace_once(clock, f"\t.{fn} = ve_{fn},\n", "")
-    files["vince_emmc.c"] = prefix + state + mmio + clock + (PROBE / "tiffany_xnu.inc").read_text("utf8")
+    entry, heartbeat = "tiffany_xnu.inc", "tiffany_ro_heartbeat"
+    if root:
+        require(digest(xnu / "iokit/bsddev/IOKitBSDInit.cpp") ==
+                "7438e7f260c2f3d860ee1f5d42eeb06b4f063fba56f1f603a24da5b8168841cc",
+                "Unexpected IOFindBSDRoot source")
+        entry, heartbeat = "tiffany_root.inc", "tiffany_p50_heartbeat"
+        state = "static struct { vm_offset_t core, gcc; } ve;\n\n"
+        for name in ("tiffany_ro_request.h", "tiffany_ro_bsd.inc"):
+            files[name] = (PROBE.parent / name).read_text("utf8")
+        files["tiffany_p50.inc"] = (PROBE / "tiffany_p50.inc").read_text("utf8")
+    files["vince_emmc.c"] = prefix + state + mmio + clock + (PROBE / entry).read_text("utf8")
     files["tiffany_metadata.h"] = (PROBE / "tiffany_metadata.h").read_text("utf8")
     files["vince_emmc_hw.c"] += "\n#define TIFFANY_RO_TRANSPORT 1\n"
     for name in ("tiffany_metadata.c", "tiffany_pio.c"):
-        files["vince_emmc_hw.c"] += "\n" + (PROBE / name).read_text("utf8")
+        code = (PROBE / name).read_text("utf8")
+        if root and name == "tiffany_metadata.c":
+            code = replace_once(code, "if (sectors < 68", "if (sectors != TIF_CARD_SECTORS")
+            code = replace_once(code, "return low >= 2 + blocks && low <= high && high < last - blocks;",
+                                "return count == 52 && low == 34 && high == TIF_END - 1;")
+        files["vince_emmc_hw.c"] += "\n" + code
     anchor = "vd_irq_line(unsigned int sec)\n{"
-    diag = replace_once(diag, anchor, anchor + "\n\textern void tiffany_ro_heartbeat(void);\n"
-                        "\ttiffany_ro_heartbeat();")
+    diag = replace_once(diag, anchor, anchor + f"\n\textern void {heartbeat}(void);\n\t{heartbeat}();")
     outputs = {"osfmk/arm64/vince_diag.c": diag, **{"bsd/dev/" + k: v for k, v in files.items()}}
     for name, text in outputs.items():
         path = xnu / name

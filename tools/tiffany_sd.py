@@ -107,6 +107,8 @@ def install(xnu, root=False):
                                      "TIFFANY: read-only SDCC2 HFSX root")
         body += (RO / "tiffany_request.inc").read_text("utf8")
         body += (RO / "tiffany_root.inc").read_text("utf8")
+        for shared in ("tiffany_ro_request.h", "tiffany_ro_bsd.inc"):
+            outputs["bsd/dev/" + shared] = (PROBE / shared).read_text("utf8")
     else:
         body += (RO / "tiffany_sd.inc").read_text("utf8")
     anchor = "vd_irq_line(unsigned int sec)\n{"
