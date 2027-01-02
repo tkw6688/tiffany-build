@@ -1,11 +1,11 @@
-/* Shared volume-relative block device. Only the guarded build contains writes. */
+/* Only the guarded build can write to physical media. */
 static LCK_GRP_DECLARE(tif_grp, "tiffany_ro");
 static LCK_MTX_DECLARE(tif_lock, &tif_grp);
 static TifCard tif_card;
 static dev_t tif_dev;
 static uint32_t tif_unit = DEV_BSIZE;
 static uint32_t tif_ready, tif_ios, tif_reads, tif_refused, tif_errors;
-#ifdef TIFFANY_P50_GUARDED
+#if defined(TIFFANY_P50_GUARDED) || defined(TIFFANY_P50_COW)
 static uint32_t tif_writes;
 #endif
 
@@ -27,6 +27,11 @@ TIF_HEARTBEAT(void)
     printf("TIFFANY P50 state=%u written=%u\n",
         __atomic_load_n(&tif_card.tif_write_state, __ATOMIC_ACQUIRE),
         __atomic_load_n(&tif_writes, __ATOMIC_RELAXED));
+#elif defined(TIFFANY_P50_COW)
+    printf("TIFFANY RAM pages=%u/%u sectors=%u full=%u\n",
+        __atomic_load_n(&tif_used, __ATOMIC_RELAXED), TIF_COW_SLOTS,
+        __atomic_load_n(&tif_writes, __ATOMIC_RELAXED),
+        __atomic_load_n(&tif_cow_full, __ATOMIC_RELAXED));
 #endif
 }
 
@@ -42,7 +47,7 @@ tif_open(dev_t dev, int flags, __unused int type, __unused struct proc *p)
 {
     if (minor(dev) != 0 || !__atomic_load_n(&tif_ready, __ATOMIC_ACQUIRE))
         return ENXIO;
-#ifdef TIFFANY_P50_GUARDED
+#if defined(TIFFANY_P50_GUARDED) || defined(TIFFANY_P50_COW)
     if (tif_armed(&tif_card))
         return 0;
 #endif
@@ -68,7 +73,7 @@ tif_strategy(buf_t bp)
     if (!__atomic_load_n(&tif_ready, __ATOMIC_ACQUIRE)) {
         error = ENXIO;
     } else if (!tif_valid_request(read, blk, unit, count)
-#ifdef TIFFANY_P50_GUARDED
+#if defined(TIFFANY_P50_GUARDED) || defined(TIFFANY_P50_COW)
         && (read || !tif_valid_write(&tif_card, blk, unit, count))
 #endif
         ) {
@@ -79,7 +84,7 @@ tif_strategy(buf_t bp)
         } else {
             lck_mtx_lock(&tif_lock);
             int rc;
-#ifdef TIFFANY_P50_GUARDED
+#if defined(TIFFANY_P50_GUARDED) || defined(TIFFANY_P50_COW)
             if (!read) {
                 rc = tif_write_bytes(&tif_card, blk * unit, (uint8_t *)addr, &left);
                 __atomic_fetch_add(&tif_writes, (count - left) / TIF_BLOCK, __ATOMIC_RELAXED);
@@ -97,6 +102,10 @@ tif_strategy(buf_t bp)
                     __atomic_store_n(&tif_card.tif_write_state, 2, __ATOMIC_RELEASE);
 #endif
                 error = EIO;
+#ifdef TIFFANY_P50_COW
+                if (!read && rc == ENOSPC)
+                    error = ENOSPC;
+#endif
                 if (__atomic_fetch_add(&tif_errors, 1, __ATOMIC_RELAXED) < 4) {
                     printf("TIFFANY ROOT %s rc=%d lba=%u int=%x\n", read ? "read" : "write", rc,
                         TIF_FIRST + (uint32_t)((blk * unit + count - left) / 512), tif_card.err_int);
@@ -128,14 +137,18 @@ tif_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int flag, __unu
     case DKIOCGETPHYSICALBLOCKSIZE: *u = TIF_BLOCK; return 0;
     case DKIOCGETBLOCKCOUNT: *v = TIF_BYTES / unit; return 0;
     case DKIOCGETMAXBLOCKCOUNTREAD: *v = 65536u / unit; return 0;
-#ifdef TIFFANY_P50_GUARDED
+#if defined(TIFFANY_P50_GUARDED) || defined(TIFFANY_P50_COW)
     case DKIOCISWRITABLE: *u = tif_armed(&tif_card); return 0;
     case DKIOCGETMAXBLOCKCOUNTWRITE: *v = tif_armed(&tif_card) ? 65536u / unit : 0; return 0;
     case DKIOCSYNCHRONIZE:
     case DKIOCSYNCHRONIZECACHE: {
-        /* All writes are synchronous, verified by CMD13 with cache disabled. */
+        /* All writes are synchronous. RAM contents never reach the card. */
         lck_mtx_lock(&tif_lock);
+#ifdef TIFFANY_P50_GUARDED
         int rc = __atomic_load_n(&tif_card.tif_write_state, __ATOMIC_ACQUIRE) == 2 ? EIO : 0;
+#else
+        int rc = 0;
+#endif
         lck_mtx_unlock(&tif_lock);
         return rc;
     }

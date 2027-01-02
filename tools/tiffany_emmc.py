@@ -101,7 +101,8 @@ static inline int tif_armed(const struct emmc *e)
     return result
 
 
-def install(xnu, root=False, guarded=False):
+def install(xnu, root=False, guarded=False, cow=False):
+    require(not cow or (root and not guarded), "RAM overlay requires the read-only p50 transport")
     files = transport(xnu, root, guarded)
     driver = source(xnu, "bsd/dev/vince_emmc.c")
     diag = source(xnu, "osfmk/arm64/vince_diag.c")
@@ -125,6 +126,9 @@ def install(xnu, root=False, guarded=False):
         files["tiffany_p50.inc"] = (PROBE / "tiffany_p50.inc").read_text("utf8")
         if guarded:
             files["tiffany_guarded.h"] = (PROBE / "tiffany_guarded.h").read_text("utf8")
+        if cow:
+            prefix = "#define TIFFANY_P50_COW 1\n" + prefix
+            files["tiffany_cow.h"] = (PROBE / "tiffany_cow.h").read_text("utf8")
     files["vince_emmc.c"] = prefix + state + mmio + clock + (PROBE / entry).read_text("utf8")
     files["tiffany_metadata.h"] = (PROBE / "tiffany_metadata.h").read_text("utf8")
     files["vince_emmc_hw.c"] += "\n#define TIFFANY_RO_TRANSPORT 1\n"
@@ -138,7 +142,7 @@ def install(xnu, root=False, guarded=False):
     anchor = "vd_irq_line(unsigned int sec)\n{"
     diag = replace_once(diag, anchor, anchor + f"\n\textern void {heartbeat}(void);\n\t{heartbeat}();")
     outputs = {"osfmk/arm64/vince_diag.c": diag, **{"bsd/dev/" + k: v for k, v in files.items()}}
-    label = "Tiffany guarded" if guarded else "Tiffany RO"
+    label = "Tiffany COW" if cow else "Tiffany guarded" if guarded else "Tiffany RO"
     for name, text in outputs.items():
         path = xnu / name
         path.write_bytes(text.encode("utf8"))
